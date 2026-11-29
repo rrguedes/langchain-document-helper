@@ -13,38 +13,82 @@ from langchain_tavily import TavilyCrawl, TavilyExtract, TavilyMap
 
 from logger import log_info, log_success, log_error, log_warning, log_header, Colors
 
+from shared_ai import configure_ssl_context, get_embeddings
+
 load_dotenv()
 
 
-def configure_ssl_context() -> ssl.SSLContext:
-    """Configura o contexto SSL para usar o certificado CA do certifi."""
-    ssl_context = ssl.create_default_context(cafile=certifi.where())
-    os.environ["SSL_CERT_FILE"] = certifi.where()
-    os.environ["REQUESTS_CA_BUNDLE"] = certifi.where()
-    return ssl_context
+ssl_context = configure_ssl_context()
+embeddings = get_embeddings()
+vector_store = PineconeVectorStore(
+    index_name=os.getenv("INDEX_NAME"),
+    embedding=embeddings,
+)
+tv_extract = TavilyExtract()
+tv_map = TavilyMap(max_depth=5, max_breadth=20, max_pages=1000)
+tv_crawl = TavilyCrawl(extract=tv_extract)
 
 
-def get_embeddings() -> OpenAIEmbeddings:
-    """Retorna uma instância de OpenAIEmbeddings."""
-    return OpenAIEmbeddings(
-        model="text-embedding-3-small",
-        chunk_size=50,
-        retry_min_seconds=10,
-        show_progress_bar=False,
-    )
+def _get_documents(results: List[Dict[str, Any]]) -> List[Document]:
+    """Converte os resultados do Tavily em uma lista de Documentos."""
+    documents: List[Document] = []
+    for result in results:
+        if "raw_content" not in result or not result["raw_content"]:
+            log_warning(
+                f"Documento sem conteúdo encontrado: {result.get('url', 'URL desconhecida')}"
+            )
+        else:
+            content = result.get("raw_content", "")
+            metadata = {
+                "source": result.get("url", ""),
+            }
+            documents.append(Document(page_content=content, metadata=metadata))
+    return documents
 
 
-def main():
-    # Your main logic here
-    ssl_context = configure_ssl_context()
-    embeddings = get_embeddings()
-    vector_store = PineconeVectorStore(
-        index_name=os.getenv("INDEX_NAME"),
-        embedding=embeddings,
-    )
-    tv_extract = TavilyExtract()
-    tv_map = TavilyMap(max_depth=5, max_breadth=20, max_pages=1000)
-    tv_crawl = TavilyCrawl(extract=tv_extract)
+async def main():
+    log_header("Iniciando o processo de ingestão de dados...")
+    try:
+        # Exemplo de URL para ingestão
+        url = "https://python.langchain.com/"
+        log_info(f"Iniciando a ingestão de dados da URL: {url}", Colors.YELLOW)
+
+        # Crawl e extração de dados
+        documents: List[Document] = await tv_crawl.ainvoke(
+            url,
+            {
+                "max_depth": 5,
+                "extract_depth": "advanced",
+                "instructions": "Extraia o conteúdo textual relevante, incluindo títulos, subtítulos e parágrafos, ignorando anúncios e elementos de navegação.",
+            },
+        )
+
+        if not documents:
+            log_warning("Nenhum documento foi extraído.", Colors.YELLOW)
+            return
+        all_docs = _get_documents(documents["results"])
+        log_success(f"Extraídos {len(all_docs)} documentos.")
+
+        # Divisão de texto em chunks
+        text_splitter = RecursiveCharacterTextSplitter(
+            chunk_size=1000, chunk_overlap=200
+        )
+        split_documents: List[Document] = []
+
+        for doc in all_docs:
+            chunks = text_splitter.split_text(doc)
+            for chunk in chunks:
+                split_documents.append(
+                    Document(page_content=chunk, metadata=doc.metadata)
+                )
+
+        log_success(f"Divididos em {len(split_documents)} chunks.")
+
+        # Armazenamento no vetor store
+        vector_store.add_documents(split_documents)
+        log_success("Documentos armazenados com sucesso no vetor store.")
+    except Exception as e:
+        log_error(f"Ocorreu um erro durante o processo de ingestão: {e}")
 
 
 if __name__ == "__main__":
