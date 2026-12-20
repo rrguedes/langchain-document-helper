@@ -1,33 +1,47 @@
 import os
+import chromadb
 from dotenv import load_dotenv
-from langchain_openai import OpenAIEmbeddings
 from langchain.agents import create_agent
 from langchain.chat_models import init_chat_model
 from langchain.messages import ToolMessage
 from langchain.tools import tool
-from langchain_pinecone import PineconeVectorStore
+from langchain_ollama import OllamaEmbeddings, ChatOllama
+from model import get_embeddings, vector_store
 
 load_dotenv()
 
+OLLAMA_URL = "http://192.168.1.3:11434"
 
-def get_embeddings() -> OpenAIEmbeddings:
-    """Retorna uma instância de OpenAIEmbeddings."""
-    return OpenAIEmbeddings(
-        model="text-embedding-3-small",
-        chunk_size=50,
-        retry_min_seconds=10,
-        show_progress_bar=False,
-    )
+
+def create_vector_store() -> chromadb.Collection:
+    """Cria e retorna uma instância de ChromaDB."""
+    collection = os.getenv("INDEX_NAME", "langchain-docs")
+    client = chromadb.PersistentClient(path=os.getenv("CHROMA_DB_PATH", "db"))
+    if client.list_collections() and collection in [
+        col.name for col in client.list_collections()
+    ]:
+        return client.get_collection(name=collection)
+    return client.create_collection(name=collection)
 
 
 # Inicializar embeddings
 embeddings = get_embeddings()
 
 # Inicializar o armazenamento de vetores
-vector_store = PineconeVectorStore(index_name="langchain-docs", embedding=embeddings)
+create_vector_store()
 
 # Inicializar o modelo do chat
-MODEL = init_chat_model(model="gpt-5.2", model_provider="openai")
+MODEL = init_chat_model(
+    model="gemma3:1b", model_provider="ollama", temperature=0.2, max_tokens=2000
+)
+
+llm = ChatOllama(
+    model="qwen3.5:2b",
+    model_provider="ollama",
+    temperature=0.2,
+    max_tokens=2000,
+    base_url=OLLAMA_URL,
+)
 
 
 @tool(response_format="content_and_artifact")
@@ -69,7 +83,7 @@ def run_llm(query: str) -> dict[str, any]:
         "Sempre cite as fontes que você utiliza nas suas respostas. "
         "Se você não encontrar a resposta nas documentações, informe isso ao usuário."
     )
-    agent = create_agent(MODEL, tools=[retrieve_context], system_prompt=system_prompt)
+    agent = create_agent(llm, tools=[retrieve_context], system_prompt=system_prompt)
 
     # Construindo a lista de mensagens
     messages = [{"role": "user", "content": query}]
@@ -90,6 +104,6 @@ def run_llm(query: str) -> dict[str, any]:
     return {"answer": answer, "context": context_docs}
 
 
-if __name__ == "main":
+if __name__ == "__main__":
     result = run_llm(query="O que são deep agents?")
-    print(result)
+    print(f"Resultado: {result}")

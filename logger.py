@@ -34,6 +34,6 @@ def log_warning(message: str):
 
 def log_header(message: str):
     """Log header message with emphasis"""
-    print(f"\n{Colors.BOLD}{Colors.PURPLE}{'='*60}{Colors.END}")
+    print(f"\n{Colors.BOLD}{Colors.PURPLE}{'=' * 60}{Colors.END}")
     print(f"{Colors.BOLD}{Colors.PURPLE}🚀 {message}{Colors.END}")
-    print(f"{Colors.BOLD}{Colors.PURPLE}{'='*60}{Colors.END}\n")
+    print(f"{Colors.BOLD}{Colors.PURPLE}{'=' * 60}{Colors.END}\n")
